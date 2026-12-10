@@ -35,15 +35,87 @@ from .fritz_client import (
 )
 from .parser import parse_rows
 from .presence import (
+    RecorderRun,
     apply_backfill,
     boot_time_from_uptime,
     build_person_intervals,
     from_iso,
+    gaps_between_runs,
     to_iso,
     windows_from_states,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _last_activity(session: object, start: datetime, end: datetime) -> datetime | None:
+    """Latest state or event timestamp in [start, end). Read-only."""
+    from sqlalchemy import func
+
+    from homeassistant.components.recorder.db_schema import Events, States
+    from homeassistant.util import dt as dt_util
+
+    start_ts = start.timestamp()
+    end_ts = end.timestamp()
+    state_ts = (
+        session.query(func.max(States.last_updated_ts))
+        .filter(States.last_updated_ts >= start_ts)
+        .filter(States.last_updated_ts < end_ts)
+        .scalar()
+    )
+    event_ts = (
+        session.query(func.max(Events.time_fired_ts))
+        .filter(Events.time_fired_ts >= start_ts)
+        .filter(Events.time_fired_ts < end_ts)
+        .scalar()
+    )
+    latest = max(
+        (stamp for stamp in (state_ts, event_ts) if stamp is not None),
+        default=None,
+    )
+    if latest is None:
+        return None
+    return dt_util.utc_from_timestamp(latest)
+
+
+def read_recorder_run_gaps(
+    hass: object, window_start: datetime, window_end: datetime
+) -> list[tuple[datetime, datetime]]:
+    """Return outages implied by recorder_runs. Must run in the recorder thread."""
+    from sqlalchemy import or_
+
+    from homeassistant.components.recorder.db_schema import RecorderRuns
+    from homeassistant.components.recorder.models.time import process_timestamp
+    from homeassistant.helpers.recorder import session_scope
+
+    with session_scope(hass=hass, read_only=True) as session:
+        rows = (
+            session.query(RecorderRuns)
+            .filter(RecorderRuns.start <= window_end)
+            .filter(
+                or_(
+                    RecorderRuns.end.is_(None),
+                    RecorderRuns.end >= window_start,
+                    RecorderRuns.start >= window_start,
+                )
+            )
+            .order_by(RecorderRuns.start.asc())
+            .all()
+        )
+        loaded: list[tuple[datetime, datetime | None, bool]] = []
+        for run in rows:
+            start = process_timestamp(run.start)
+            end = process_timestamp(run.end)
+            if start is None:
+                continue
+            loaded.append((start, end, bool(run.closed_incorrect)))
+        runs: list[RecorderRun] = []
+        for index, (start, end, incorrect) in enumerate(loaded):
+            activity = None
+            if index + 1 < len(loaded) and (incorrect or end is None):
+                activity = _last_activity(session, start, loaded[index + 1][0])
+            runs.append(RecorderRun(start, end, incorrect, activity))
+    return gaps_between_runs(runs)
 
 
 class AnwesenheitCoordinator(DataUpdateCoordinator[dict]):
@@ -142,6 +214,22 @@ class AnwesenheitCoordinator(DataUpdateCoordinator[dict]):
             windows.extend(windows_from_states(list(states), start, end))
         return windows
 
+    async def _recorder_run_gaps(
+        self, start: datetime, end: datetime
+    ) -> list[tuple[datetime, datetime]]:
+        """Read downtime from recorder_runs. Skipped when the recorder is off."""
+        if "recorder" not in self.hass.config.components:
+            return []
+        from homeassistant.components.recorder import get_instance
+
+        try:
+            return await get_instance(self.hass).async_add_executor_job(
+                read_recorder_run_gaps, self.hass, start, end
+            )
+        except Exception as err:  # noqa: BLE001 - history is optional
+            _LOGGER.debug("recorder runs unavailable (%s)", type(err).__name__)
+            return []
+
     async def _async_update_data(self) -> dict:
         now = dt_util.utcnow()
         if not self._gate.allow(now):
@@ -186,6 +274,9 @@ class AnwesenheitCoordinator(DataUpdateCoordinator[dict]):
         else:
             lookback = now - timedelta(days=1)
         candidates.extend(await self._recorder_windows(self._trackers(), lookback, now))
+        # Run bookkeeping is independent of the heartbeat, so the first start
+        # after install still sees an earlier outage. The table is tiny.
+        candidates.extend(await self._recorder_run_gaps(now - RETENTION, now))
         async with self._lock:
             intervals, gaps = apply_backfill(
                 stored_intervals=self._stored.get("intervals", {}),
