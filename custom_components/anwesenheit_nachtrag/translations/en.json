@@ -1,0 +1,73 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "FRITZ!Box",
+        "description": "TR-064 login. The user needs the FRITZ!Box settings right and application access.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "persons": {
+        "title": "Persons",
+        "description": "Mapped persons: {persons}. Pick a FRITZ!Box Tools device tracker, or type extra WLAN MAC addresses for rotating private addresses.",
+        "data": {
+          "merge_minutes": "Merge gaps up to (minutes)",
+          "person": "Person",
+          "device_trackers": "Device trackers",
+          "extra_macs": "Extra MAC addresses",
+          "add_another": "Add another person"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate",
+        "description": "The FRITZ!Box rejected the login. This is not retried automatically, so the user is not locked out.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the FRITZ!Box.",
+      "invalid_auth": "Login failed.",
+      "invalid_mac": "MAC address is invalid.",
+      "no_macs": "Choose a device tracker or enter a MAC address."
+    },
+    "abort": {
+      "already_configured": "This FRITZ!Box is already configured.",
+      "reauth_successful": "Login updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Persons",
+        "description": "Mapped persons: {persons}. Pick a FRITZ!Box Tools device tracker, or type extra WLAN MAC addresses for rotating private addresses.",
+        "data": {
+          "merge_minutes": "Merge gaps up to (minutes)",
+          "person": "Person",
+          "device_trackers": "Device trackers",
+          "extra_macs": "Extra MAC addresses",
+          "add_another": "Add another person",
+          "remove_person": "Remove person"
+        }
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh",
+      "description": "Fetch the FRITZ!Box WLAN log and update presence gaps."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_fetch": {
+        "name": "Last fetch"
+      }
+    }
+  }
+}
