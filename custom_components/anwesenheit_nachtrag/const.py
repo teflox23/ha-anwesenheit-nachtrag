@@ -19,6 +19,8 @@ STORAGE_VERSION = 1
 RETENTION = timedelta(days=60)
 MIN_GAP = timedelta(seconds=60)
 HEARTBEAT_INTERVAL = timedelta(minutes=3)
+# A recorder restart shorter than this is a reboot, not an outage.
+RUN_GAP = timedelta(minutes=3)
 UPDATE_INTERVAL = timedelta(hours=1)
 
 # A rejected login is not retried inside this window. The box locks the user

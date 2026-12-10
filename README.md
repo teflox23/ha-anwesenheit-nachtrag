@@ -18,7 +18,7 @@ Die Integration liest das WLAN-Ereignisprotokoll der FRITZ!Box über TR-064 und 
 3. Personen zuordnen. Geräte-Tracker der Integration FRITZ!Box Tools werden über die Geräte-Registrierung auf ihre WLAN-MAC abgebildet. Weitere MAC-Adressen, etwa wegen wechselnder privater Adressen, können zusätzlich eingetragen werden, zum Beispiel `02:00:00:00:00:01`.
 4. Kurze Unterbrechungen bis zur eingestellten Minutengrenze (Vorgabe 3) werden zu einem Intervall zusammengefasst.
 
-Nach dem Start und danach stündlich wird das Protokoll gelesen. Alle paar Minuten wird ein Zeitstempel gespeichert. War Home Assistant aus, ist die Lücke die Zeit von diesem Zeitstempel bis zum nächsten Start. Zusätzlich werden Zeiten gelesen, in denen die zugeordneten Geräte-Tracker `unavailable` oder `unknown` waren.
+Nach dem Start und danach stündlich wird das Protokoll gelesen. Alle paar Minuten wird ein Zeitstempel gespeichert. War Home Assistant aus, ist die Lücke die Zeit von diesem Zeitstempel bis zum nächsten Start. Dieselbe Lücke ergibt sich aus den Recorder-Läufen: zwischen dem Ende eines Laufs und dem Start des nächsten, bei einem unsauber beendeten Lauf ab dem letzten gespeicherten Zustand. Ein Neustart von wenigen Minuten zählt nicht. Zusätzlich werden Zeiten gelesen, in denen die zugeordneten Geräte-Tracker `unavailable` oder `unknown` waren.
 
 Der Diagnosesensor zeigt den letzten Abruf, die Zahl der Lücken und der gefüllten Intervalle. Der Dienst `anwesenheit_nachtrag.refresh` holt das Protokoll sofort. Der Websocket-Befehl `anwesenheit_nachtrag/intervals` liefert optional mit `start` und `end`:
 
@@ -47,4 +47,4 @@ This integration backfills presence after Home Assistant was down while the FRIT
 
 Create a FRITZ!Box user with the **FRITZ!Box settings** right and enable **Allow access for applications** (Zugriff für Anwendungen zulassen). Add the integration with host `fritz.box`, that user, and a password. Then map each person, such as `person.alice`, to FRITZ!Box Tools device trackers and any extra WLAN MAC addresses used by rotating private addresses.
 
-A FRITZ!Box reboot or power loss clears the event log. Gaps the log does not cover are marked `unknown` and are not filled. The log clock is read in the Home Assistant time zone.
+Downtime is the heartbeat gap, any longer gap between recorder runs (an unclean run ends at its last recorded state), and periods where a mapped device tracker was unavailable or unknown. A restart of only a few minutes is ignored. A FRITZ!Box reboot or power loss clears the event log. Gaps the log does not cover are marked `unknown` and are not filled. The log clock is read in the Home Assistant time zone.

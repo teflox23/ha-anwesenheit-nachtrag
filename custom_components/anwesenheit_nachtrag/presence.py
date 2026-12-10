@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .const import MIN_GAP, RETENTION, STATUS_FILLED, STATUS_UNKNOWN
+from .const import MIN_GAP, RETENTION, RUN_GAP, STATUS_FILLED, STATUS_UNKNOWN
 from .parser import MacEvent
 
 UNAVAILABLE_STATES = frozenset({"unavailable", "unknown"})
@@ -124,6 +124,39 @@ def boot_time_from_uptime(now: datetime, uptime_seconds: int | None) -> datetime
     if seconds < 0:
         return None
     return now - timedelta(seconds=seconds)
+
+
+@dataclass(frozen=True)
+class RecorderRun:
+    """One row from the recorder_runs table, with the real stop time if known."""
+
+    start: datetime
+    end: datetime | None
+    closed_incorrect: bool
+    last_activity: datetime | None = None
+
+
+def gaps_between_runs(
+    runs: list[RecorderRun],
+    min_gap: timedelta = RUN_GAP,
+) -> list[tuple[datetime, datetime]]:
+    """Return downtime between consecutive recorder runs.
+
+    Home Assistant sets ``end`` of an unfinished run to the next run's start
+    and marks ``closed_incorrect``. That stamp is not when recording stopped.
+    The last stored state or event is. A clean ``end`` is the shutdown time.
+    Gaps no longer than ``min_gap`` are restarts and are ignored.
+    """
+    ordered = sorted(runs, key=lambda run: run.start)
+    found: list[tuple[datetime, datetime]] = []
+    for previous, nxt in zip(ordered, ordered[1:], strict=False):
+        if previous.closed_incorrect or previous.end is None:
+            stopped = previous.last_activity or previous.start
+        else:
+            stopped = previous.end
+        if nxt.start - stopped > min_gap:
+            found.append((stopped, nxt.start))
+    return found
 
 
 def merge_windows(windows: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:

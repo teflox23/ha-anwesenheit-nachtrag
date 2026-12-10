@@ -4,10 +4,12 @@ from datetime import datetime, timedelta, timezone
 
 from custom_components.anwesenheit_nachtrag.parser import MacEvent
 from custom_components.anwesenheit_nachtrag.presence import (
+    RecorderRun,
     apply_backfill,
     boot_time_from_uptime,
     build_person_intervals,
     gap_status,
+    gaps_between_runs,
     windows_from_states,
 )
 
@@ -142,6 +144,43 @@ def test_covered_gap_is_clipped_and_a_later_reboot_is_still_unknown() -> None:
     ]
     # A reboot after the outage still cleared the log.
     assert gap_status(at(8), at(11)) == "unknown"
+
+
+def test_unclean_run_without_heartbeat_is_a_gap() -> None:
+    """An unfinished run ends at its last activity, not at the next start."""
+    restarted = at(18)
+    runs = [
+        RecorderRun(
+            start=at(6),
+            end=restarted,
+            closed_incorrect=True,
+            last_activity=at(8),
+        ),
+        RecorderRun(start=restarted, end=None, closed_incorrect=False),
+    ]
+    assert gaps_between_runs(runs) == [(at(8), restarted)]
+
+
+def test_clean_restart_is_not_a_gap() -> None:
+    """A short clean shutdown is a restart."""
+    stopped = at(12)
+    restarted = stopped + timedelta(seconds=90)
+    runs = [
+        RecorderRun(start=at(8), end=stopped, closed_incorrect=False),
+        RecorderRun(start=restarted, end=None, closed_incorrect=False),
+    ]
+    assert gaps_between_runs(runs) == []
+
+
+def test_long_clean_shutdown_is_a_gap() -> None:
+    """A clean stop hours earlier is still downtime."""
+    stopped = at(8)
+    restarted = at(18)
+    runs = [
+        RecorderRun(start=at(6), end=stopped, closed_incorrect=False),
+        RecorderRun(start=restarted, end=None, closed_incorrect=False),
+    ]
+    assert gaps_between_runs(runs) == [(stopped, restarted)]
 
 
 def test_unavailable_windows_and_retention() -> None:

@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.anwesenheit_nachtrag.const import DOMAIN
+from custom_components.anwesenheit_nachtrag.const import DOMAIN, RETENTION
 from custom_components.anwesenheit_nachtrag.diagnostics import (
     async_get_config_entry_diagnostics,
 )
@@ -200,3 +200,66 @@ async def test_setup_auth_failure_is_a_single_attempt(hass: HomeAssistant) -> No
         assert not await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     assert fetch.call_count == 1
+
+
+async def test_first_start_without_heartbeat_uses_recorder_runs(
+    hass: HomeAssistant, hass_ws_client
+) -> None:
+    """No stored heartbeat: a recorder-run gap is still filled, including on refresh."""
+    hass.config.components.add("recorder")
+    entry_id = "01runs00000000000000000001"
+    entry = _entry(entry_id, "fritz.box-runs")
+    entry.add_to_hass(hass)
+    _register_phone(hass, entry_id)
+    await hass.config.async_set_time_zone("UTC")
+    now = datetime(2026, 12, 10, 18, 0, tzinfo=timezone.utc)
+    gap = (datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc), now)
+    seen: list[tuple[datetime, datetime]] = []
+
+    def _runs(_hass: HomeAssistant, start: datetime, end: datetime) -> list:
+        seen.append((start, end))
+        return [gap]
+
+    class _Recorder:
+        def async_add_executor_job(self, target, *args):
+            future = hass.loop.create_future()
+            future.set_result(target(*args))
+            return future
+
+    with (
+        patch(
+            "custom_components.anwesenheit_nachtrag.coordinator.fetch_log_and_uptime",
+            return_value=(CONNECT, 10 * 24 * 3600),
+        ),
+        patch(
+            "custom_components.anwesenheit_nachtrag.coordinator.dt_util.utcnow",
+            return_value=now,
+        ),
+        patch(
+            "homeassistant.components.recorder.get_instance",
+            return_value=_Recorder(),
+        ),
+        patch(
+            "custom_components.anwesenheit_nachtrag.coordinator.read_recorder_run_gaps",
+            side_effect=_runs,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        await hass.services.async_call(DOMAIN, "refresh", blocking=True)
+        await hass.async_block_till_done()
+    assert len(seen) == 2
+    assert seen[0][1] - seen[0][0] == RETENTION
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "anwesenheit_nachtrag/intervals"})
+    message = await client.receive_json()
+    assert message["result"]["gaps"] == [
+        {
+            "start": "2026-12-10T08:00:00+00:00",
+            "end": "2026-12-10T18:00:00+00:00",
+            "status": "filled",
+        }
+    ]
+    assert message["result"]["persons"]["person.alice"][0]["start"] == (
+        "2026-12-10T09:00:00+00:00"
+    )
