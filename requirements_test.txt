@@ -1,0 +1,5 @@
+# pytest-homeassistant-custom-component stops at Home Assistant 2026.10.4 and
+# is marked broken. pytest-homeassistant 2026.12.1 is the replacement and
+# provides the same hass, websocket, and registry fixtures for 2026.12.
+pytest-homeassistant==2026.12.1
+fritzconnection[qr]==1.15.1

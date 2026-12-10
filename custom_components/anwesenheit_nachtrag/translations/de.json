@@ -1,0 +1,73 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "FRITZ!Box",
+        "description": "Anmeldung über TR-064. Der Benutzer braucht das Recht FRITZ!Box-Einstellungen und Zugriff für Anwendungen.",
+        "data": {
+          "host": "Host",
+          "username": "Benutzername",
+          "password": "Passwort"
+        }
+      },
+      "persons": {
+        "title": "Personen",
+        "description": "Zugeordnete Personen: {persons}. Wählen Sie einen Geräte-Tracker der FRITZ!Box-Tools, oder tragen Sie weitere WLAN-MAC-Adressen für wechselnde private Adressen ein.",
+        "data": {
+          "merge_minutes": "Lücken bis zu (Minuten) zusammenfassen",
+          "person": "Person",
+          "device_trackers": "Geräte-Tracker",
+          "extra_macs": "Weitere MAC-Adressen",
+          "add_another": "Weitere Person hinzufügen"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Erneut anmelden",
+        "description": "Die FRITZ!Box hat die Anmeldung abgelehnt. Es wird nicht automatisch erneut versucht, damit der Benutzer nicht gesperrt wird.",
+        "data": {
+          "username": "Benutzername",
+          "password": "Passwort"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung zur FRITZ!Box nicht möglich.",
+      "invalid_auth": "Anmeldung fehlgeschlagen.",
+      "invalid_mac": "Die MAC-Adresse ist ungültig.",
+      "no_macs": "Wählen Sie einen Geräte-Tracker oder tragen Sie eine MAC-Adresse ein."
+    },
+    "abort": {
+      "already_configured": "Diese FRITZ!Box ist bereits eingerichtet.",
+      "reauth_successful": "Anmeldung aktualisiert."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Personen",
+        "description": "Zugeordnete Personen: {persons}. Wählen Sie einen Geräte-Tracker der FRITZ!Box-Tools, oder tragen Sie weitere WLAN-MAC-Adressen für wechselnde private Adressen ein.",
+        "data": {
+          "merge_minutes": "Lücken bis zu (Minuten) zusammenfassen",
+          "person": "Person",
+          "device_trackers": "Geräte-Tracker",
+          "extra_macs": "Weitere MAC-Adressen",
+          "add_another": "Weitere Person hinzufügen",
+          "remove_person": "Person entfernen"
+        }
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Aktualisieren",
+      "description": "WLAN-Protokoll der FRITZ!Box abrufen und Anwesenheitslücken aktualisieren."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_fetch": {
+        "name": "Letzter Abruf"
+      }
+    }
+  }
+}

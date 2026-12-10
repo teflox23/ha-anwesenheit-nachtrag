@@ -1,0 +1,14 @@
+{
+  "domain": "anwesenheit_nachtrag",
+  "name": "Anwesenheit Nachtrag",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/teflox23/ha-anwesenheit-nachtrag",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/teflox23/ha-anwesenheit-nachtrag/issues",
+  "after_dependencies": ["recorder"],
+  "loggers": ["fritzconnection"],
+  "requirements": ["fritzconnection[qr]==1.15.1"],
+  "version": "0.1.0"
+}
