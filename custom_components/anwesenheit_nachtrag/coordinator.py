@@ -34,6 +34,7 @@ from .fritz_client import (
     fetch_log_and_uptime,
 )
 from .parser import parse_rows, row_timestamps
+from .rotation import RotationWatch
 from .presence import (
     RecorderRun,
     apply_backfill,
@@ -153,6 +154,7 @@ class AnwesenheitCoordinator(DataUpdateCoordinator[dict]):
         self._startup_done = False
         self._heartbeat = None
         self._lock = asyncio.Lock()
+        self.rotation = RotationWatch(self)
 
     async def async_load(self) -> None:
         """Load the persisted intervals, gaps, and heartbeat."""
@@ -168,14 +170,18 @@ class AnwesenheitCoordinator(DataUpdateCoordinator[dict]):
             self._heartbeat = async_track_time_interval(
                 self.hass, self._async_heartbeat, HEARTBEAT_INTERVAL
             )
+            self.rotation.async_start()
+            self.hass.async_create_task(self.rotation.async_scan())
 
     async def _async_heartbeat(self, _now: datetime) -> None:
         async with self._lock:
             self._stored["last_alive"] = to_iso(dt_util.utcnow())
             await self._store.async_save(self._stored)
+        await self.rotation.async_scan()
 
     async def async_close(self) -> None:
         """Stop the heartbeat and stamp last_alive so a clean restart is not a gap."""
+        self.rotation.async_stop()
         if self._heartbeat is not None:
             self._heartbeat()
             self._heartbeat = None

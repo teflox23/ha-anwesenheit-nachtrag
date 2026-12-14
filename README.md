@@ -25,10 +25,10 @@ Der Diagnosesensor zeigt den letzten Abruf, die Zahl der Lücken und der gefüll
 ```json
 {
   "persons": {
-    "person.alice": [{"start": "2026-12-10T08:00:00+00:00", "end": "2026-12-10T09:30:00+00:00"}]
+    "person.alice": [{"start": "2020-01-01T08:00:00+00:00", "end": "2020-01-01T09:30:00+00:00"}]
   },
   "gaps": [
-    {"start": "2026-12-10T08:00:00+00:00", "end": "2026-12-10T10:00:00+00:00", "status": "filled"}
+    {"start": "2020-01-01T08:00:00+00:00", "end": "2020-01-01T10:00:00+00:00", "status": "filled"}
   ]
 }
 ```
@@ -36,6 +36,10 @@ Der Diagnosesensor zeigt den letzten Abruf, die Zahl der Lücken und der gefüll
 `status` ist `filled`, wenn das Protokoll die Lücke abdeckt, `pending`, solange das Protokoll sie noch nicht abdeckt, und `unknown`, wenn die FRITZ!Box neu startete. Gespeichert wird höchstens 60 Tage. Diagnosedaten schwärzen Zugangsdaten und MAC-Adressen.
 
 Die FRITZ!Box schreibt ihre Uhrzeit ohne Zeitzone. Die Integration liest diese Angaben in der Zeitzone von Home Assistant.
+
+## Wechselnde private MAC
+
+Ein Telefon mit rotierender privater WLAN-Adresse taucht an der FRITZ!Box als neues Gerät auf. Die Integration fragt nach, sie ordnet nicht von selbst zu. In den Optionen kann ein Benachrichtigungsdienst eingetragen werden, zum Beispiel `notify.mobile_app_phone`. Die Aktionen lauten **Ja, ist …** und **Nein**. Ohne Dienst gibt es eine dauerhafte Benachrichtigung und das Ereignis `anwesenheit_nachtrag_mac_rotation`. Ja übernimmt die neue Adresse, behält die alte bei den weiteren MACs und füllt Lücken neu. Nein merkt sich die Adresse und fragt nicht wieder. Pro Person ist höchstens eine Frage offen. Das Zeitfenster ist 30 Minuten, die Grenze für langes Wegbleiben 6 Stunden.
 
 ## Grenze
 
@@ -47,4 +51,4 @@ This integration backfills presence after Home Assistant was down while the FRIT
 
 Create a FRITZ!Box user with the **FRITZ!Box settings** right and enable **Allow access for applications** (Zugriff für Anwendungen zulassen). Add the integration with host `fritz.box`, that user, and a password. Then map each person, such as `person.alice`, to FRITZ!Box Tools device trackers and any extra WLAN MAC addresses used by rotating private addresses.
 
-Downtime is the heartbeat gap, any longer gap between recorder runs (an unclean run ends at its last recorded state), and periods where a mapped device tracker was unavailable or unknown. A restart of only a few minutes is ignored. A FRITZ!Box reboot or power loss clears the event log. Gaps the log does not cover stay `pending` and are tried again; a gap after a box reboot is `unknown` and is not filled. The log clock is read in the Home Assistant time zone.
+Downtime is the heartbeat gap, any longer gap between recorder runs (an unclean run ends at its last recorded state), and periods where a mapped device tracker was unavailable or unknown. A restart of only a few minutes is ignored. A FRITZ!Box reboot or power loss clears the event log. Gaps the log does not cover stay `pending` and are tried again; a gap after a box reboot is `unknown` and is not filled. The log clock is read in the Home Assistant time zone. A rotating private MAC is suggested, not applied: set a notify service such as `notify.mobile_app_phone` in the options to get a yes or no question. Without one, a persistent notification and the event `anwesenheit_nachtrag_mac_rotation` are used. Yes keeps the old MAC and refills gaps. No ignores that address. At most one open question per person.
