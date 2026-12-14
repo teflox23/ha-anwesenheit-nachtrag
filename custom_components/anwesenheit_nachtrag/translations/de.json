@@ -52,7 +52,10 @@
           "device_trackers": "Geräte-Tracker",
           "extra_macs": "Weitere MAC-Adressen",
           "add_another": "Weitere Person hinzufügen",
-          "remove_person": "Person entfernen"
+          "remove_person": "Person entfernen",
+          "notify_target": "Benachrichtigungsdienst",
+          "rotation_window_minutes": "Zeitfenster (Minuten)",
+          "rotation_unseen_hours": "Ungesehen seit (Stunden)"
         }
       }
     }

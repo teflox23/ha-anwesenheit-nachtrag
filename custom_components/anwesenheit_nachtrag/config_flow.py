@@ -30,11 +30,16 @@ from .const import (
     CONF_DEVICE_TRACKERS,
     CONF_EXTRA_MACS,
     CONF_MERGE_MINUTES,
+    CONF_NOTIFY_TARGET,
     CONF_PERSON,
     CONF_PERSONS,
     CONF_REMOVE_PERSON,
+    CONF_ROTATION_UNSEEN,
+    CONF_ROTATION_WINDOW,
     DEFAULT_HOST,
     DEFAULT_MERGE_MINUTES,
+    DEFAULT_ROTATION_UNSEEN,
+    DEFAULT_ROTATION_WINDOW,
     DOMAIN,
 )
 from .fritz_client import FritzLoginRejected, FritzUnreachable, verify_login
@@ -57,6 +62,10 @@ def _person_schema(
     merge_default: int,
     with_add: bool,
     existing: list[str],
+    with_rotation: bool = False,
+    notify_target: str = "",
+    window_default: int = DEFAULT_ROTATION_WINDOW,
+    unseen_default: int = DEFAULT_ROTATION_UNSEEN,
 ) -> probatio.Schema:
     schema: dict[Any, Any] = {
         probatio.Required(CONF_MERGE_MINUTES, default=merge_default): NumberSelector(
@@ -81,6 +90,14 @@ def _person_schema(
         schema[probatio.Required(CONF_ADD_ANOTHER, default=False)] = bool
     if existing:
         schema[probatio.Optional(CONF_REMOVE_PERSON, default="")] = probatio.In(["", *existing])
+    if with_rotation:
+        schema[probatio.Optional(CONF_NOTIFY_TARGET, default=notify_target)] = TextSelector()
+        schema[probatio.Optional(CONF_ROTATION_WINDOW, default=window_default)] = NumberSelector(
+            NumberSelectorConfig(min=1, max=240, step=1, mode=NumberSelectorMode.BOX)
+        )
+        schema[probatio.Optional(CONF_ROTATION_UNSEEN, default=unseen_default)] = NumberSelector(
+            NumberSelectorConfig(min=1, max=72, step=1, mode=NumberSelectorMode.BOX)
+        )
     return probatio.Schema(schema)
 
 
@@ -284,7 +301,17 @@ class AnwesenheitOptionsFlow(OptionsFlowWithReload):
             self._persons, errors, self._merge = _apply_person_form(self._persons, user_input)
             if not errors and not user_input.get(CONF_ADD_ANOTHER):
                 return self.async_create_entry(
-                    data={CONF_MERGE_MINUTES: self._merge, CONF_PERSONS: self._persons}
+                    data={
+                        CONF_MERGE_MINUTES: self._merge,
+                        CONF_PERSONS: self._persons,
+                        CONF_NOTIFY_TARGET: (user_input.get(CONF_NOTIFY_TARGET) or "").strip(),
+                        CONF_ROTATION_WINDOW: int(
+                            user_input.get(CONF_ROTATION_WINDOW, DEFAULT_ROTATION_WINDOW)
+                        ),
+                        CONF_ROTATION_UNSEEN: int(
+                            user_input.get(CONF_ROTATION_UNSEEN, DEFAULT_ROTATION_UNSEEN)
+                        ),
+                    }
                 )
         return self.async_show_form(
             step_id="init",
@@ -292,6 +319,14 @@ class AnwesenheitOptionsFlow(OptionsFlowWithReload):
                 merge_default=self._merge,
                 with_add=True,
                 existing=[item[CONF_PERSON] for item in self._persons],
+                with_rotation=True,
+                notify_target=self.config_entry.options.get(CONF_NOTIFY_TARGET, ""),
+                window_default=int(
+                    self.config_entry.options.get(CONF_ROTATION_WINDOW, DEFAULT_ROTATION_WINDOW)
+                ),
+                unseen_default=int(
+                    self.config_entry.options.get(CONF_ROTATION_UNSEEN, DEFAULT_ROTATION_UNSEEN)
+                ),
             ),
             description_placeholders=_placeholders(self._persons),
             errors=errors,

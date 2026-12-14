@@ -52,7 +52,10 @@
           "device_trackers": "Device trackers",
           "extra_macs": "Extra MAC addresses",
           "add_another": "Add another person",
-          "remove_person": "Remove person"
+          "remove_person": "Remove person",
+          "notify_target": "Notification service",
+          "rotation_window_minutes": "Appear window (minutes)",
+          "rotation_unseen_hours": "Unseen for (hours)"
         }
       }
     }

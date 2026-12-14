@@ -11,9 +11,14 @@ CONF_EXTRA_MACS = "extra_macs"
 CONF_MERGE_MINUTES = "merge_minutes"
 CONF_ADD_ANOTHER = "add_another"
 CONF_REMOVE_PERSON = "remove_person"
+CONF_NOTIFY_TARGET = "notify_target"
+CONF_ROTATION_WINDOW = "rotation_window_minutes"
+CONF_ROTATION_UNSEEN = "rotation_unseen_hours"
 
 DEFAULT_HOST = "fritz.box"
 DEFAULT_MERGE_MINUTES = 3
+DEFAULT_ROTATION_WINDOW = 30
+DEFAULT_ROTATION_UNSEEN = 6
 
 STORAGE_VERSION = 2
 RETENTION = timedelta(days=60)
@@ -29,6 +34,8 @@ AUTH_BACKOFF = timedelta(minutes=15)
 CONNECT_BACKOFF_SECONDS = (60, 300, 900, 1800, 3600)
 
 SERVICE_REFRESH = "refresh"
+EVENT_ROTATION = "anwesenheit_nachtrag_mac_rotation"
+EVENT_MOBILE_APP_NOTIFICATION_ACTION = "mobile_app_notification_action"
 STATUS_FILLED = "filled"
 STATUS_PENDING = "pending"
 STATUS_UNKNOWN = "unknown"
