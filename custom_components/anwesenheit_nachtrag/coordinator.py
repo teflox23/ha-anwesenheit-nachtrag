@@ -33,7 +33,7 @@ from .fritz_client import (
     FritzUnreachable,
     fetch_log_and_uptime,
 )
-from .parser import parse_rows
+from .parser import parse_rows, row_timestamps
 from .presence import (
     RecorderRun,
     apply_backfill,
@@ -41,11 +41,24 @@ from .presence import (
     build_person_intervals,
     from_iso,
     gaps_between_runs,
+    mark_empty_filled_pending,
     to_iso,
     windows_from_states,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _GapStore(Store):
+    """Store that resets filled gaps which never received intervals."""
+
+    async def _async_migrate_func(self, old_major, old_minor, old_data):
+        data = dict(old_data or {})
+        data.setdefault("intervals", {})
+        data.setdefault("gaps", [])
+        if old_major < STORAGE_VERSION:
+            data["gaps"] = mark_empty_filled_pending(data["gaps"], data["intervals"])
+        return data
 
 
 def _last_activity(session: object, start: datetime, end: datetime) -> datetime | None:
@@ -132,7 +145,9 @@ class AnwesenheitCoordinator(DataUpdateCoordinator[dict]):
         )
         self.entry = entry
         self.started_at = dt_util.utcnow()
-        self._store: Store[dict] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self._store: Store[dict] = _GapStore(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
+        )
         self._stored: dict = {"intervals": {}, "gaps": []}
         self._gate = AttemptGate()
         self._startup_done = False
@@ -255,7 +270,9 @@ class AnwesenheitCoordinator(DataUpdateCoordinator[dict]):
 
         self._gate.note_success()
         _LOGGER.debug("fetched %s wlan log rows", len(rows))
-        events = parse_rows(rows, dt_util.get_default_time_zone())
+        zone = dt_util.get_default_time_zone()
+        events = parse_rows(rows, zone)
+        times = row_timestamps(rows, zone)
         mac_map = person_mac_map(self.hass, dict(self.entry.options))
         merge = self._merge()
         person_intervals = {
@@ -285,6 +302,7 @@ class AnwesenheitCoordinator(DataUpdateCoordinator[dict]):
                 candidate_gaps=candidates,
                 boot_time=boot_time_from_uptime(now, uptime),
                 now=now,
+                row_times=times,
             )
             self._stored["intervals"] = intervals
             self._stored["gaps"] = gaps

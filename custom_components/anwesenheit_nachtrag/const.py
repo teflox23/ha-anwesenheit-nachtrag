@@ -15,7 +15,7 @@ CONF_REMOVE_PERSON = "remove_person"
 DEFAULT_HOST = "fritz.box"
 DEFAULT_MERGE_MINUTES = 3
 
-STORAGE_VERSION = 1
+STORAGE_VERSION = 2
 RETENTION = timedelta(days=60)
 MIN_GAP = timedelta(seconds=60)
 HEARTBEAT_INTERVAL = timedelta(minutes=3)
@@ -30,4 +30,5 @@ CONNECT_BACKOFF_SECONDS = (60, 300, 900, 1800, 3600)
 
 SERVICE_REFRESH = "refresh"
 STATUS_FILLED = "filled"
+STATUS_PENDING = "pending"
 STATUS_UNKNOWN = "unknown"

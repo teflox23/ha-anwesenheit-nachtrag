@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import logging
 
 from .const import AUTH_BACKOFF, CONNECT_BACKOFF_SECONDS
-from .parser import parse_device_log_xml, parse_plain_device_log
+from .parser import describe_device_log_xml, parse_device_log_xml, parse_plain_device_log
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -120,7 +120,22 @@ def _fetch_via_log_path(connection) -> list[dict[str, str]]:
         content_type = headers.get("Content-Type", "")
         if "html" in content_type.lower():
             raise FritzUnreachable("device log path returned html")
-        return parse_device_log_xml(response.text)
+        text = response.text or ""
+        try:
+            rows = parse_device_log_xml(text)
+        except Exception as err:
+            if type(err).__name__ != "ParseError":
+                raise
+            rows = []
+        root_tag, children = describe_device_log_xml(text)
+        _LOGGER.debug(
+            "device log path bytes=%s root=%s children=%s rows=%s",
+            len(text),
+            root_tag,
+            ",".join(children),
+            len(rows),
+        )
+        return rows
     finally:
         close = getattr(response, "close", None)
         if close is not None:
@@ -153,19 +168,30 @@ def _fetch_plain(connection) -> list[dict[str, str]]:
 def read_wlan_log(connection) -> list[dict[str, str]]:
     """Read WLAN rows, trying the XML path, then the library, then plain text.
 
-    An authentication error is not retried through the later readers.
+    An empty result is not success: the next reader is tried. An authentication
+    error is not retried. If every reader is empty, return no rows.
     """
     readers = (_fetch_via_log_path, _fetch_via_status, _fetch_plain)
     last_error: Exception | None = None
+    saw_empty = False
     for reader in readers:
         try:
-            return reader(connection)
+            rows = reader(connection)
         except Exception as err:
             if is_auth_error(err):
                 raise
             last_error = err
-            _LOGGER.debug("wlan log reader %s failed (%s)", reader.__name__, type(err).__name__)
-    raise FritzUnreachable("device log unavailable") from last_error
+            _LOGGER.debug(
+                "wlan log reader %s failed (%s)", reader.__name__, type(err).__name__
+            )
+            continue
+        if rows:
+            return rows
+        saw_empty = True
+        _LOGGER.debug("wlan log reader %s returned no rows", reader.__name__)
+    if last_error is not None and not saw_empty:
+        raise FritzUnreachable("device log unavailable") from last_error
+    return []
 
 
 def verify_login(host: str, username: str, password: str) -> None:

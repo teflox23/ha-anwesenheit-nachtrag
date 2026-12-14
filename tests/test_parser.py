@@ -17,7 +17,7 @@ MAC_B = "02:00:00:00:00:02"
 UTC = timezone.utc
 
 
-def _row(time: str, msg: str, date: str = "10.12.26") -> dict[str, str]:
+def _row(time: str, msg: str, date: str = "01.01.20") -> dict[str, str]:
     return {"id": "1", "group": "wlan", "date": date, "time": time, "msg": msg}
 
 
@@ -57,11 +57,11 @@ def test_collapsed_suffix_adds_the_earlier_event() -> None:
         [
             _row(
                 "08:05:00",
-                f"WLAN-Gerät angemeldet. MAC-Adresse: {MAC_A}. [3 Meldungen seit 10.12.26 07:55:00]",
+                f"WLAN-Gerät angemeldet. MAC-Adresse: {MAC_A}. [3 Meldungen seit 01.01.20 07:55:00]",
             ),
             _row(
                 "09:00:00",
-                f"WLAN device deregistered. MAC address: {MAC_B}. [2 messages since 10.12.26 08:40:00]",
+                f"WLAN device deregistered. MAC address: {MAC_B}. [2 messages since 01.01.20 08:40:00]",
             ),
         ],
         UTC,
@@ -81,9 +81,9 @@ def test_singular_collapsed_suffix_and_xml_children() -> None:
       <event>
         <id>7</id>
         <group>wlan</group>
-        <date>10.12.26</date>
+        <date>01.01.20</date>
         <time>11:00:00</time>
-        <msg>WLAN-Gerät hat sich abgemeldet. MAC-Adresse: {MAC_A}. [1 Meldung seit 10.12.26 10:30:00]</msg>
+        <msg>WLAN-Gerät hat sich abgemeldet. MAC-Adresse: {MAC_A}. [1 Meldung seit 01.01.20 10:30:00]</msg>
       </event>
     </devicelog>
     """
@@ -94,15 +94,40 @@ def test_singular_collapsed_suffix_and_xml_children() -> None:
     assert {event.kind for event in events} == {"disconnect"}
 
 
+def test_event_tag_case_and_namespace() -> None:
+    """Event, EVENT, and a namespaced Event are the same element."""
+    mac = MAC_A
+    shapes = [
+        f"""<devicelog><event>
+          <id>1</id><group>wlan</group><date>01.01.20</date><time>09:00:00</time>
+          <msg>WLAN-Gerät angemeldet. MAC-Adresse: {mac}.</msg>
+        </event></devicelog>""",
+        f"""<DeviceLog><Event>
+          <Id>1</Id><Group>wlan</Group><Date>01.01.20</Date><Time>09:00:00</Time>
+          <Msg>WLAN-Gerät angemeldet. MAC-Adresse: {mac}.</Msg>
+        </Event></DeviceLog>""",
+        f"""<DeviceLog xmlns="urn:example"><Event>
+          <Id>1</Id><Group>wlan</Group><Date>01.01.20</Date><Time>09:00:00</Time>
+          <Msg>WLAN device registered. MAC address: {mac}.</Msg>
+        </Event></DeviceLog>""",
+    ]
+    for payload in shapes:
+        rows = parse_device_log_xml(payload)
+        assert len(rows) == 1
+        assert rows[0]["group"] == "wlan"
+        assert rows[0]["date"] == "01.01.20"
+        assert mac in rows[0]["msg"]
+
+
 def test_attribute_xml_and_plain_text() -> None:
     """Attribute-style events and the plain GetDeviceLog fallback parse."""
     xml = (
-        f'<devicelog><event id="1" group="wlan" date="10.12.26" time="06:00:00" '
+        f'<devicelog><event id="1" group="wlan" date="01.01.20" time="06:00:00" '
         f'msg="WLAN device registered. MAC address: {MAC_A}." /></devicelog>'
     )
     assert parse_device_log_xml(xml)[0]["msg"].startswith("WLAN device registered")
     plain = parse_plain_device_log(
-        f"10.12.26 06:05:00 WLAN device deregistered. MAC address: {MAC_A}.\nnoise\n"
+        f"01.01.20 06:05:00 WLAN device deregistered. MAC address: {MAC_A}.\nnoise\n"
     )
     events = parse_rows(plain, UTC)
     assert events[0].kind == "disconnect"
@@ -112,8 +137,8 @@ def test_attribute_xml_and_plain_text() -> None:
 def test_box_time_uses_the_home_assistant_zone() -> None:
     """The box clock is attached to the HA zone, not converted from UTC."""
     zone = ZoneInfo("Etc/GMT-1")
-    stamp = parse_box_local("10.12.26", "08:00:00", zone)
-    assert stamp == datetime(2026, 12, 10, 8, 0, tzinfo=zone)
+    stamp = parse_box_local("01.01.20", "08:00:00", zone)
+    assert stamp == datetime(2020, 1, 1, 8, 0, tzinfo=zone)
     assert stamp.utcoffset() == timedelta(hours=1)
 
 

@@ -10,6 +10,7 @@ from custom_components.anwesenheit_nachtrag.presence import (
     build_person_intervals,
     gap_status,
     gaps_between_runs,
+    mark_empty_filled_pending,
     windows_from_states,
 )
 
@@ -21,6 +22,11 @@ UTC = timezone.utc
 def at(hour: int, minute: int = 0) -> datetime:
     """Return a UTC timestamp on the sample day."""
     return datetime(2026, 12, 10, hour, minute, tzinfo=UTC)
+
+
+def on(hour: int, minute: int = 0) -> datetime:
+    """Return a UTC timestamp on a neutral sample day."""
+    return datetime(2020, 1, 1, hour, minute, tzinfo=UTC)
 
 
 def event(mac: str, kind: str, stamp: datetime) -> MacEvent:
@@ -126,7 +132,8 @@ def test_covered_gap_is_clipped_and_a_later_reboot_is_still_unknown() -> None:
         timedelta(minutes=3),
     )
     boot = boot_time_from_uptime(at(12), 10 * 24 * 3600)
-    assert gap_status(at(8), boot) == "filled"
+    assert gap_status(at(8), boot, gap_end=at(9)) == "pending"
+    assert gap_status(at(8), boot, gap_end=at(9), row_times=[at(7), at(10)]) == "filled"
     intervals, gaps = apply_backfill(
         stored_intervals={},
         stored_gaps=[],
@@ -181,6 +188,77 @@ def test_long_clean_shutdown_is_a_gap() -> None:
         RecorderRun(start=restarted, end=None, closed_incorrect=False),
     ]
     assert gaps_between_runs(runs) == [(stopped, restarted)]
+
+
+def test_empty_log_stays_pending_until_a_later_fetch_fills_it() -> None:
+    """No log rows do not lock a gap as filled, and a later fetch can fill it."""
+    spans = build_person_intervals(
+        [event(MAC_A, "connect", on(8, 30))],
+        {MAC_A},
+        on(12),
+        timedelta(minutes=3),
+    )
+    boot = boot_time_from_uptime(on(12), 10 * 24 * 3600)
+    _empty, gaps = apply_backfill(
+        stored_intervals={},
+        stored_gaps=[],
+        person_intervals={},
+        candidate_gaps=[(on(8), on(10))],
+        boot_time=boot,
+        now=on(12),
+        row_times=[],
+    )
+    assert gaps[0]["status"] == "pending"
+    assert _empty == {}
+    intervals, gaps = apply_backfill(
+        stored_intervals={},
+        stored_gaps=gaps,
+        person_intervals={"person.alice": spans},
+        candidate_gaps=[(on(8), on(10))],
+        boot_time=boot,
+        now=on(12),
+        row_times=[on(7), on(11)],
+    )
+    assert gaps[0]["status"] == "filled"
+    assert intervals["person.alice"][0]["start"] == "2020-01-01T08:30:00+00:00"
+
+
+def test_stored_empty_filled_gap_is_refilled() -> None:
+    """A filled gap with no intervals is not skipped."""
+    stored = mark_empty_filled_pending(
+        [
+            {
+                "start": "2020-01-01T08:00:00+00:00",
+                "end": "2020-01-01T10:00:00+00:00",
+                "status": "filled",
+            }
+        ],
+        {},
+    )
+    assert stored[0]["status"] == "pending"
+    spans = build_person_intervals(
+        [event(MAC_A, "connect", on(8, 15)), event(MAC_A, "disconnect", on(9))],
+        {MAC_A},
+        on(12),
+        timedelta(minutes=3),
+    )
+    intervals, gaps = apply_backfill(
+        stored_intervals={},
+        stored_gaps=[
+            {
+                "start": "2020-01-01T08:00:00+00:00",
+                "end": "2020-01-01T10:00:00+00:00",
+                "status": "filled",
+            }
+        ],
+        person_intervals={"person.alice": spans},
+        candidate_gaps=[(on(8), on(10))],
+        boot_time=boot_time_from_uptime(on(12), 10 * 24 * 3600),
+        now=on(12),
+        row_times=[on(8, 15), on(9)],
+    )
+    assert gaps[0]["status"] == "filled"
+    assert intervals["person.alice"]
 
 
 def test_unavailable_windows_and_retention() -> None:

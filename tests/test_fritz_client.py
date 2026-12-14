@@ -16,7 +16,7 @@ XML = f"""<?xml version="1.0"?>
   <event>
     <id>1</id>
     <group>wlan</group>
-    <date>10.12.26</date>
+    <date>01.01.20</date>
     <time>09:00:00</time>
     <msg>WLAN-Gerät angemeldet. MAC-Adresse: {MAC_A}.</msg>
   </event>
@@ -59,7 +59,7 @@ class _Connection:
             return {"NewDeviceLogPath": "/devicelog.lua?sid=example"}
         if action == "GetDeviceLog":
             return {
-                "NewDeviceLog": f"10.12.26 09:10:00 WLAN device deregistered. MAC address: {MAC_A}."
+                "NewDeviceLog": f"01.01.20 09:10:00 WLAN device deregistered. MAC address: {MAC_A}."
             }
         raise AssertionError(action)
 
@@ -77,6 +77,49 @@ def test_prefers_device_log_path_with_wlan_filter() -> None:
     ]
 
 
+def test_empty_log_path_falls_back_and_debug_omits_the_body(caplog) -> None:
+    """Zero parsed rows are not a successful fetch, and the debug line has no body."""
+    import logging
+
+    mac = MAC_A
+    session = _Session("<DeviceLog></DeviceLog>")
+    connection = _Connection(session)
+
+    def actions(service: str, action: str, **kwargs: object) -> dict[str, str]:
+        connection.actions.append(action)
+        if action == "X_AVM-DE_GetDeviceLogPath":
+            return {"NewDeviceLogPath": "/devicelog.lua?sid=example"}
+        if action == "GetDeviceLog":
+            return {
+                "NewDeviceLog": f"01.01.20 09:10:00 WLAN device registered. MAC address: {mac}."
+            }
+        raise RuntimeError("missing")
+
+    connection.call_action = actions  # type: ignore[method-assign]
+    caplog.set_level(logging.DEBUG)
+    rows = read_wlan_log(connection)
+    assert rows[0]["msg"].startswith("WLAN device registered")
+    assert connection.actions[-1] == "GetDeviceLog"
+    debug = "\n".join(record.message for record in caplog.records)
+    assert "bytes=" in debug
+    assert "root=devicelog" in debug
+    assert mac not in debug
+    assert "WLAN device" not in debug
+
+
+def test_capitalized_event_is_not_treated_as_empty() -> None:
+    """An Event element is a successful log-path read."""
+    xml = f"""<DeviceLog><Event>
+      <Id>1</Id><Group>wlan</Group><Date>01.01.20</Date><Time>09:00:00</Time>
+      <Msg>WLAN-Gerät angemeldet. MAC-Adresse: {MAC_A}.</Msg>
+    </Event></DeviceLog>"""
+    session = _Session(xml)
+    connection = _Connection(session)
+    rows = read_wlan_log(connection)
+    assert rows[0]["group"] == "wlan"
+    assert connection.actions == ["X_AVM-DE_GetDeviceLogPath"]
+
+
 def test_plain_log_fallback_records_the_action() -> None:
     """GetDeviceLog is called only after the XML readers fail."""
     connection = _Connection()
@@ -86,7 +129,7 @@ def test_plain_log_fallback_records_the_action() -> None:
         if action == "GetDeviceLog":
             return {
                 "NewDeviceLog": (
-                    f"10.12.26 09:10:00 WLAN device deregistered. MAC address: {MAC_A}."
+                    f"01.01.20 09:10:00 WLAN device deregistered. MAC address: {MAC_A}."
                 )
             }
         raise RuntimeError("missing")
