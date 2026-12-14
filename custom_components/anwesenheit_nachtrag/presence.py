@@ -5,7 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .const import MIN_GAP, RETENTION, RUN_GAP, STATUS_FILLED, STATUS_UNKNOWN
+from .const import (
+    MIN_GAP,
+    RETENTION,
+    RUN_GAP,
+    STATUS_FILLED,
+    STATUS_PENDING,
+    STATUS_UNKNOWN,
+)
 from .parser import MacEvent
 
 UNAVAILABLE_STATES = frozenset({"unavailable", "unknown"})
@@ -102,15 +109,74 @@ def clip_span(span: Span, start: datetime, end: datetime) -> Span | None:
     return None
 
 
-def gap_status(gap_start: datetime, boot_time: datetime | None) -> str:
-    """Return whether the FRITZ!Box log can cover a gap.
+def log_covers_gap(
+    start: datetime, end: datetime, row_times: list[datetime]
+) -> bool:
+    """Return whether parsed log timestamps span the whole gap."""
+    if not row_times:
+        return False
+    return min(row_times) <= start and max(row_times) >= end
+
+
+def intervals_cover_gap(
+    start: datetime, end: datetime, person_intervals: dict[str, list[Span]]
+) -> bool:
+    """Return whether any derived presence interval overlaps the gap."""
+    for spans in person_intervals.values():
+        for span in spans:
+            if clip_span(span, start, end) is not None:
+                return True
+    return False
+
+
+def gap_has_stored_intervals(
+    gap: dict[str, str], intervals: dict[str, list[dict[str, str]]]
+) -> bool:
+    """Return whether a stored gap already has overlapping filled intervals."""
+    start = from_iso(gap["start"])
+    end = from_iso(gap["end"])
+    for items in intervals.values():
+        for item in items:
+            if from_iso(item["start"]) < end and from_iso(item["end"]) > start:
+                return True
+    return False
+
+
+def mark_empty_filled_pending(
+    gaps: list[dict[str, str]], intervals: dict[str, list[dict[str, str]]]
+) -> list[dict[str, str]]:
+    """Reset filled gaps that stored nothing, so the next fetch can fill them."""
+    updated: list[dict[str, str]] = []
+    for gap in gaps:
+        item = dict(gap)
+        if item.get("status") == STATUS_FILLED and not gap_has_stored_intervals(item, intervals):
+            item["status"] = STATUS_PENDING
+        updated.append(item)
+    return updated
+
+
+def gap_status(
+    gap_start: datetime,
+    boot_time: datetime | None,
+    gap_end: datetime | None = None,
+    row_times: list[datetime] | None = None,
+    person_intervals: dict[str, list[Span]] | None = None,
+) -> str:
+    """Return filled, pending, or unknown for one gap.
 
     The event log is cleared on boot. A boot after the gap started means the
-    log does not contain the gap, so the gap stays unknown.
+    log cannot cover it, so the gap stays unknown. Otherwise the gap is filled
+    only when this fetch's rows span it, or presence intervals were derived
+    for it. Anything else stays pending and is tried again.
     """
     if boot_time is None or boot_time > gap_start:
         return STATUS_UNKNOWN
-    return STATUS_FILLED
+    if gap_end is not None and (
+        log_covers_gap(gap_start, gap_end, row_times or [])
+        or intervals_cover_gap(gap_start, gap_end, person_intervals or {})
+    ):
+        return STATUS_FILLED
+    return STATUS_PENDING
 
 
 def boot_time_from_uptime(now: datetime, uptime_seconds: int | None) -> datetime | None:
@@ -225,6 +291,10 @@ def windows_from_states(
     return windows
 
 
+def _gap_key(gap: dict[str, str]) -> tuple[datetime, datetime]:
+    return (_second(from_iso(gap["start"])), _second(from_iso(gap["end"])))
+
+
 def apply_backfill(
     *,
     stored_intervals: dict[str, list[dict[str, str]]],
@@ -233,30 +303,46 @@ def apply_backfill(
     candidate_gaps: list[tuple[datetime, datetime]],
     boot_time: datetime | None,
     now: datetime,
+    row_times: list[datetime] | None = None,
     retention: timedelta = RETENTION,
     min_gap: timedelta = MIN_GAP,
 ) -> tuple[dict[str, list[dict[str, str]]], list[dict[str, str]]]:
-    """Clip presence to gaps the log covers, and remember unknown gaps.
+    """Clip presence to gaps the log covers, and remember the others.
 
-    Stored intervals are only the pieces that overlap a filled gap. They are
-    combined when they touch, but a hole between two gaps is not bridged.
+    A stored gap that is already filled and has intervals is left alone.
+    A filled gap with no intervals, or a pending or unknown gap, is evaluated
+    again so an empty log cannot lock the gap shut.
     """
     intervals = {
         person: [dict(item) for item in items] for person, items in stored_intervals.items()
     }
     gaps = [dict(item) for item in stored_gaps]
-    known = {
-        (_second(from_iso(gap["start"])), _second(from_iso(gap["end"]))) for gap in gaps
-    }
+    times = list(row_times or [])
+    indexed = {_gap_key(gap): gap for gap in gaps}
     for start, end in merge_windows(candidate_gaps):
         if end - start < min_gap:
             continue
         key = (_second(start), _second(end))
-        if key in known:
+        status = gap_status(
+            start,
+            boot_time,
+            gap_end=end,
+            row_times=times,
+            person_intervals=person_intervals,
+        )
+        existing = indexed.get(key)
+        if (
+            existing is not None
+            and existing.get("status") == STATUS_FILLED
+            and gap_has_stored_intervals(existing, intervals)
+        ):
             continue
-        known.add(key)
-        status = gap_status(start, boot_time)
-        gaps.append({"start": to_iso(start), "end": to_iso(end), "status": status})
+        if existing is None:
+            existing = {"start": to_iso(start), "end": to_iso(end), "status": status}
+            gaps.append(existing)
+            indexed[key] = existing
+        else:
+            existing["status"] = status
         if status != STATUS_FILLED:
             continue
         for person, spans in person_intervals.items():
@@ -267,13 +353,13 @@ def apply_backfill(
             ]
             if not clipped:
                 continue
-            existing = [
+            previous = [
                 Span(from_iso(item["start"]), from_iso(item["end"]))
                 for item in intervals.get(person, [])
             ]
             # Merge only touching pieces. The configured hole size was already
             # applied while building the intervals, before they were clipped.
-            merged = merge_spans([*existing, *clipped], timedelta(0))
+            merged = merge_spans([*previous, *clipped], timedelta(0))
             intervals[person] = [
                 {"start": to_iso(span.start), "end": to_iso(span.end)} for span in merged
             ]

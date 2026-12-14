@@ -99,7 +99,26 @@ def classify_message(message: str) -> Kind | None:
 
 
 def _local_tag(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
+    """Return the local tag name, without a namespace and in lower case.
+
+    fritzconnection matches the child name ``Event`` exactly. Some boxes
+    emit ``event``. Both are the same element.
+    """
+    return tag.rsplit("}", 1)[-1].casefold()
+
+
+def _mapped(element: ElementTree.Element) -> dict[str, str]:
+    fields = {
+        _local_tag(key): value
+        for key, value in element.attrib.items()
+        if value
+    }
+    for child in list(element):
+        name = _local_tag(child.tag)
+        text = "".join(child.itertext()).strip()
+        if text and name not in fields:
+            fields[name] = text
+    return fields
 
 
 def parse_device_log_xml(payload: str) -> list[dict[str, str]]:
@@ -109,20 +128,37 @@ def parse_device_log_xml(payload: str) -> list[dict[str, str]]:
     for event in root.iter():
         if _local_tag(event.tag) != "event":
             continue
-        fields = {
-            _local_tag(child.tag): "".join(child.itertext()).strip()
-            for child in list(event)
-        }
+        fields = _mapped(event)
         row = {
-            "id": fields.get("id") or event.attrib.get("id", ""),
-            "group": fields.get("group") or event.attrib.get("group", ""),
-            "date": fields.get("date") or event.attrib.get("date", ""),
-            "time": fields.get("time") or event.attrib.get("time", ""),
-            "msg": fields.get("msg") or event.attrib.get("msg", ""),
+            "id": fields.get("id", ""),
+            "group": fields.get("group", ""),
+            "date": fields.get("date", ""),
+            "time": fields.get("time", ""),
+            "msg": fields.get("msg", ""),
         }
         if row["date"] or row["msg"]:
             rows.append(row)
     return rows
+
+
+def describe_device_log_xml(payload: str) -> tuple[str, list[str]]:
+    """Return the root tag and the first child tag names, never the text."""
+    try:
+        root = ElementTree.fromstring(payload)
+    except ElementTree.ParseError:
+        return "", []
+    children = [_local_tag(child.tag) for child in list(root)[:8]]
+    return _local_tag(root.tag), children
+
+
+def row_timestamps(rows: list[dict[str, str]], tz: datetime.tzinfo) -> list[datetime]:
+    """Timestamps of every parsed row, used to see whether the log spans a gap."""
+    stamps: list[datetime] = []
+    for row in rows:
+        stamp = parse_box_local(row.get("date") or "", row.get("time") or "", tz)
+        if stamp is not None:
+            stamps.append(stamp)
+    return stamps
 
 
 def parse_plain_device_log(payload: str) -> list[dict[str, str]]:

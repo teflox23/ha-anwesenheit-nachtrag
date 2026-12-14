@@ -33,7 +33,7 @@ Der Diagnosesensor zeigt den letzten Abruf, die Zahl der Lücken und der gefüll
 }
 ```
 
-`status` ist `filled`, wenn das Protokoll die Lücke abdeckt, sonst `unknown`. Gespeichert wird höchstens 60 Tage. Diagnosedaten schwärzen Zugangsdaten und MAC-Adressen.
+`status` ist `filled`, wenn das Protokoll die Lücke abdeckt, `pending`, solange das Protokoll sie noch nicht abdeckt, und `unknown`, wenn die FRITZ!Box neu startete. Gespeichert wird höchstens 60 Tage. Diagnosedaten schwärzen Zugangsdaten und MAC-Adressen.
 
 Die FRITZ!Box schreibt ihre Uhrzeit ohne Zeitzone. Die Integration liest diese Angaben in der Zeitzone von Home Assistant.
 
@@ -47,4 +47,4 @@ This integration backfills presence after Home Assistant was down while the FRIT
 
 Create a FRITZ!Box user with the **FRITZ!Box settings** right and enable **Allow access for applications** (Zugriff für Anwendungen zulassen). Add the integration with host `fritz.box`, that user, and a password. Then map each person, such as `person.alice`, to FRITZ!Box Tools device trackers and any extra WLAN MAC addresses used by rotating private addresses.
 
-Downtime is the heartbeat gap, any longer gap between recorder runs (an unclean run ends at its last recorded state), and periods where a mapped device tracker was unavailable or unknown. A restart of only a few minutes is ignored. A FRITZ!Box reboot or power loss clears the event log. Gaps the log does not cover are marked `unknown` and are not filled. The log clock is read in the Home Assistant time zone.
+Downtime is the heartbeat gap, any longer gap between recorder runs (an unclean run ends at its last recorded state), and periods where a mapped device tracker was unavailable or unknown. A restart of only a few minutes is ignored. A FRITZ!Box reboot or power loss clears the event log. Gaps the log does not cover stay `pending` and are tried again; a gap after a box reboot is `unknown` and is not filled. The log clock is read in the Home Assistant time zone.
