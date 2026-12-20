@@ -51,7 +51,11 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class _GapStore(Store):
-    """Store that resets filled gaps which never received intervals."""
+    """Store that resets filled gaps which never received intervals.
+
+    Version 3 keeps filled gaps as they are. The next fetch rebuilds any of
+    those gaps that the current FRITZ!Box log still covers.
+    """
 
     async def _async_migrate_func(self, old_major, old_minor, old_data):
         data = dict(old_data or {})

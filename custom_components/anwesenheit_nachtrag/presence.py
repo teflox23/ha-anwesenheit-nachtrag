@@ -52,7 +52,7 @@ def intervals_for_mac(events: list[MacEvent], log_end: datetime) -> list[Span]:
     moment the log was read) or until the next disconnect, whichever comes
     first. A disconnect with no preceding connect does not invent a start.
     """
-    ordered = sorted(events, key=lambda event: event.at)
+    ordered = sorted(events, key=lambda event: (event.at, event.seq))
     spans: list[Span] = []
     open_at: datetime | None = None
     for event in ordered:
@@ -295,6 +295,79 @@ def _gap_key(gap: dict[str, str]) -> tuple[datetime, datetime]:
     return (_second(from_iso(gap["start"])), _second(from_iso(gap["end"])))
 
 
+def spans_outside_gap(
+    items: list[dict[str, str]], start: datetime, end: datetime
+) -> list[Span]:
+    """Keep stored pieces that lie outside ``[start, end]``."""
+    kept: list[Span] = []
+    for item in items:
+        span_start = from_iso(item["start"])
+        span_end = from_iso(item["end"])
+        if span_end <= start or span_start >= end:
+            kept.append(Span(span_start, span_end))
+            continue
+        if span_start < start:
+            kept.append(Span(span_start, start))
+        if span_end > end:
+            kept.append(Span(end, span_end))
+    return kept
+
+
+def write_gap_intervals(
+    intervals: dict[str, list[dict[str, str]]],
+    person_intervals: dict[str, list[Span]],
+    start: datetime,
+    end: datetime,
+    *,
+    replace: bool,
+) -> None:
+    """Clip current presence into one gap.
+
+    ``replace`` drops the stored pieces inside the gap first, so a refill
+    can shorten or extend what an earlier fetch wrote. A first fill only
+    merges the new pieces with whatever is already stored.
+    """
+    persons = set(person_intervals)
+    if replace:
+        persons.update(intervals)
+    for person in persons:
+        if replace:
+            previous = spans_outside_gap(intervals.get(person, []), start, end)
+        else:
+            previous = [
+                Span(from_iso(item["start"]), from_iso(item["end"]))
+                for item in intervals.get(person, [])
+            ]
+        clipped = [
+            piece
+            for span in person_intervals.get(person, [])
+            if (piece := clip_span(span, start, end)) is not None
+        ]
+        if not clipped and not replace:
+            continue
+        # Merge only touching pieces. The configured hole size was already
+        # applied while building the intervals, before they were clipped.
+        merged = merge_spans([*previous, *clipped], timedelta(0))
+        if merged:
+            intervals[person] = [
+                {"start": to_iso(span.start), "end": to_iso(span.end)} for span in merged
+            ]
+        elif replace:
+            intervals.pop(person, None)
+
+
+def log_still_covers_filled_gap(
+    start: datetime,
+    end: datetime,
+    boot_time: datetime | None,
+    row_times: list[datetime],
+) -> bool:
+    """Return whether a filled gap can be rebuilt from the current log."""
+    if boot_time is None or boot_time > start:
+        return False
+    return log_covers_gap(start, end, row_times)
+
+
 def apply_backfill(
     *,
     stored_intervals: dict[str, list[dict[str, str]]],
@@ -309,9 +382,11 @@ def apply_backfill(
 ) -> tuple[dict[str, list[dict[str, str]]], list[dict[str, str]]]:
     """Clip presence to gaps the log covers, and remember the others.
 
-    A stored gap that is already filled and has intervals is left alone.
-    A filled gap with no intervals, or a pending or unknown gap, is evaluated
-    again so an empty log cannot lock the gap shut.
+    A filled gap that still has intervals is rebuilt while the current log
+    covers it, so a later fetch can replace intervals computed with a stale
+    event order. Once the log no longer spans that gap, the stored intervals
+    stay. A filled gap with no intervals, or a pending or unknown gap, is
+    evaluated again so an empty log cannot lock the gap shut.
     """
     intervals = {
         person: [dict(item) for item in items] for person, items in stored_intervals.items()
@@ -319,10 +394,37 @@ def apply_backfill(
     gaps = [dict(item) for item in stored_gaps]
     times = list(row_times or [])
     indexed = {_gap_key(gap): gap for gap in gaps}
-    for start, end in merge_windows(candidate_gaps):
+    windows = merge_windows(candidate_gaps)
+    seen = {
+        (_second(start), _second(end))
+        for start, end in windows
+        if end - start >= min_gap
+    }
+    for gap in gaps:
+        start = from_iso(gap["start"])
+        end = from_iso(gap["end"])
+        key = (_second(start), _second(end))
+        if key in seen:
+            continue
+        windows.append((start, end))
+        seen.add(key)
+    for start, end in windows:
         if end - start < min_gap:
             continue
         key = (_second(start), _second(end))
+        existing = indexed.get(key)
+        filled_with_data = (
+            existing is not None
+            and existing.get("status") == STATUS_FILLED
+            and gap_has_stored_intervals(existing, intervals)
+        )
+        if filled_with_data:
+            if not log_still_covers_filled_gap(start, end, boot_time, times):
+                continue
+            write_gap_intervals(
+                intervals, person_intervals, start, end, replace=True
+            )
+            continue
         status = gap_status(
             start,
             boot_time,
@@ -330,13 +432,6 @@ def apply_backfill(
             row_times=times,
             person_intervals=person_intervals,
         )
-        existing = indexed.get(key)
-        if (
-            existing is not None
-            and existing.get("status") == STATUS_FILLED
-            and gap_has_stored_intervals(existing, intervals)
-        ):
-            continue
         if existing is None:
             existing = {"start": to_iso(start), "end": to_iso(end), "status": status}
             gaps.append(existing)
@@ -345,24 +440,7 @@ def apply_backfill(
             existing["status"] = status
         if status != STATUS_FILLED:
             continue
-        for person, spans in person_intervals.items():
-            clipped = [
-                piece
-                for span in spans
-                if (piece := clip_span(span, start, end)) is not None
-            ]
-            if not clipped:
-                continue
-            previous = [
-                Span(from_iso(item["start"]), from_iso(item["end"]))
-                for item in intervals.get(person, [])
-            ]
-            # Merge only touching pieces. The configured hole size was already
-            # applied while building the intervals, before they were clipped.
-            merged = merge_spans([*previous, *clipped], timedelta(0))
-            intervals[person] = [
-                {"start": to_iso(span.start), "end": to_iso(span.end)} for span in merged
-            ]
+        write_gap_intervals(intervals, person_intervals, start, end, replace=False)
     cutoff = now - retention
     gaps = [gap for gap in gaps if from_iso(gap["end"]) >= cutoff]
     pruned: dict[str, list[dict[str, str]]] = {}
