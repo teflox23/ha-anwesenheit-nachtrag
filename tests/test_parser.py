@@ -149,3 +149,69 @@ def test_mac_list_normalizes_and_rejects() -> None:
     assert macs == [MAC_A, MAC_B]
     _macs, invalid = parse_mac_list("not-a-mac")
     assert invalid is True
+
+
+def test_newest_first_same_second_band_switch_is_chronological() -> None:
+    """A newest-first band switch emits the disconnect before the connect."""
+    events = parse_rows(
+        [
+            _row(
+                "12:00:00",
+                f"WLAN-Gerät angemeldet (5 GHz), phone, MAC-Adresse: {MAC_A}.",
+            ),
+            _row(
+                "12:00:00",
+                f"WLAN-Gerät wurde abgemeldet (2,4 GHz), phone, MAC-Adresse: {MAC_A}.",
+            ),
+            _row(
+                "08:00:00",
+                f"WLAN-Gerät angemeldet (2,4 GHz), phone, MAC-Adresse: {MAC_A}.",
+            ),
+        ],
+        UTC,
+    )
+    assert [(event.kind, event.at.hour, event.seq) for event in events] == [
+        ("connect", 8, 0),
+        ("disconnect", 12, 1),
+        ("connect", 12, 2),
+    ]
+
+
+def test_oldest_first_same_second_band_switch_stays_chronological() -> None:
+    """An oldest-first source already has the disconnect before the connect."""
+    events = parse_rows(
+        [
+            _row(
+                "08:00:00",
+                f"WLAN-Gerät angemeldet (2,4 GHz), phone, MAC-Adresse: {MAC_A}.",
+            ),
+            _row(
+                "12:00:00",
+                f"WLAN-Gerät wurde abgemeldet (2,4 GHz), phone, MAC-Adresse: {MAC_A}.",
+            ),
+            _row(
+                "12:00:00",
+                f"WLAN-Gerät angemeldet (5 GHz), phone, MAC-Adresse: {MAC_A}.",
+            ),
+        ],
+        UTC,
+    )
+    assert [event.kind for event in events] == ["connect", "disconnect", "connect"]
+
+
+def test_newest_first_same_second_connect_then_disconnect() -> None:
+    """A brief same-second visit stays connect, then disconnect."""
+    events = parse_rows(
+        [
+            _row(
+                "10:00:00",
+                f"WLAN-Gerät wurde abgemeldet, phone, MAC-Adresse: {MAC_A}.",
+            ),
+            _row(
+                "10:00:00",
+                f"WLAN-Gerät angemeldet, phone, MAC-Adresse: {MAC_A}.",
+            ),
+        ],
+        UTC,
+    )
+    assert [event.kind for event in events] == ["connect", "disconnect"]

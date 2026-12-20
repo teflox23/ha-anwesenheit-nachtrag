@@ -41,6 +41,7 @@ class MacEvent:
     mac: str
     kind: Kind
     at: datetime
+    seq: int = 0
 
 
 def normalize_mac(value: str) -> str | None:
@@ -189,17 +190,51 @@ def _macs_in(message: str) -> list[str]:
     return found
 
 
+def _row_stamp(row: dict[str, str], tz: datetime.tzinfo) -> datetime | None:
+    return parse_box_local(row.get("date") or "", row.get("time") or "", tz)
+
+
+def rows_oldest_first(
+    rows: list[dict[str, str]], tz: datetime.tzinfo
+) -> list[dict[str, str]]:
+    """Return log rows in chronological order.
+
+    FRITZ!Box logs list the newest row first, including a same-second
+    disconnect and connect. Reversing keeps that pair in the order it
+    happened. Oldest-first sources stay unchanged. When every timestamp is
+    equal, the FRITZ!Box newest-first order is assumed.
+    """
+    stamps = [stamp for row in rows if (stamp := _row_stamp(row, tz)) is not None]
+    newest_first = True
+    if len(stamps) >= 2:
+        if stamps[0] != stamps[-1]:
+            newest_first = stamps[0] > stamps[-1]
+        else:
+            for previous, current in zip(stamps, stamps[1:], strict=False):
+                if current < previous:
+                    newest_first = True
+                    break
+                if current > previous:
+                    newest_first = False
+                    break
+    if newest_first:
+        return list(reversed(rows))
+    return list(rows)
+
+
 def parse_rows(rows: list[dict[str, str]], tz: datetime.tzinfo) -> list[MacEvent]:
-    """Turn log rows into events.
+    """Turn log rows into events in chronological order.
 
     A collapsed suffix such as ``[3 Meldungen seit 10.12.26 07:55:00]`` is the
     same kind of event repeated since that time, so an extra event is recorded
-    at the suffix timestamp.
+    at the suffix timestamp. ``seq`` records that chronological order so a
+    later sort by timestamp alone cannot swap a same-second pair.
     """
     events: list[MacEvent] = []
-    for row in rows:
+    seq = 0
+    for row in rows_oldest_first(rows, tz):
         message = row.get("msg") or ""
-        at = parse_box_local(row.get("date") or "", row.get("time") or "", tz)
+        at = _row_stamp(row, tz)
         if at is None:
             continue
         suffix = _COLLAPSED.search(message)
@@ -212,6 +247,8 @@ def parse_rows(rows: list[dict[str, str]], tz: datetime.tzinfo) -> list[MacEvent
             since = parse_box_local(suffix.group(1), suffix.group(2), tz)
         for mac in _macs_in(cleaned):
             if since is not None and since < at:
-                events.append(MacEvent(mac, kind, since))
-            events.append(MacEvent(mac, kind, at))
+                events.append(MacEvent(mac, kind, since, seq))
+                seq += 1
+            events.append(MacEvent(mac, kind, at, seq))
+            seq += 1
     return events
