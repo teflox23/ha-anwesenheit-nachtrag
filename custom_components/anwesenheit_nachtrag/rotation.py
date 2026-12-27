@@ -8,7 +8,7 @@ import logging
 import re
 from typing import Any
 
-from homeassistant.const import STATE_NOT_HOME
+from homeassistant.const import STATE_NOT_HOME, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -34,7 +34,13 @@ _UUID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 _HEX32 = re.compile(r"^[0-9a-fA-F]{32}$")
+# FRITZ!Box names an unnamed client after its MAC, for example PC-02-00-00-00-00-02.
+_PC_MAC = re.compile(
+    r"^PC-(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^PC-[0-9A-Fa-f]{12}$",
+    re.IGNORECASE,
+)
 _PRIVATE_NIBBLE = frozenset("26ae")
+_ABSENT_SKIP = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN})
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,16 @@ def is_uuid_hostname(hostname: str) -> bool:
     return _UUID.fullmatch(text) is not None or _HEX32.fullmatch(text) is not None
 
 
+def is_pc_mac_hostname(hostname: str) -> bool:
+    """Return whether the FRITZ!Box name is PC- followed by a MAC."""
+    return _PC_MAC.fullmatch((hostname or "").strip()) is not None
+
+
+def is_rotation_hostname(hostname: str) -> bool:
+    """Return whether the name is generic enough for a rotated phone."""
+    return is_uuid_hostname(hostname) or is_pc_mac_hostname(hostname)
+
+
 def find_rotation_candidate(
     *,
     person_macs: set[str],
@@ -75,10 +91,11 @@ def find_rotation_candidate(
 ) -> str | None:
     """Return one new MAC for an absent person, or None.
 
-    The new address must be locally administered, have a UUID-like or empty
-    name, and not already be mapped or ignored. It qualifies when it shows up
-    within ``appear_window`` of the person going away, or the person has been
-    unseen for longer than ``unseen_for`` and the device appeared after that.
+    The new address must be locally administered, have a UUID-like, empty, or
+    PC-MAC name, and not already be mapped or ignored. It qualifies when it
+    shows up within ``appear_window`` of the person going away, or the person
+    has been unseen for longer than ``unseen_for`` and the device appeared
+    after that.
     """
     if absent_since is None or not person_macs:
         return None
@@ -87,7 +104,7 @@ def find_rotation_candidate(
     for device in devices:
         if device.mac in person_macs or device.mac in mapped_macs or device.mac in ignored_macs:
             continue
-        if not is_private_mac(device.mac) or not is_uuid_hostname(device.hostname):
+        if not is_private_mac(device.mac) or not is_rotation_hostname(device.hostname):
             continue
         gap = abs(device.first_seen - absent_since)
         close = gap <= appear_window
@@ -300,14 +317,23 @@ def _entity_for_mac(hass: HomeAssistant, mac: str) -> str | None:
 
 
 def _absent_since(hass: HomeAssistant, trackers: list[str]) -> datetime | None:
+    """Return when the person left, ignoring trackers that report no presence.
+
+    An older assigned tracker that is unavailable or unknown does not keep
+    the person from counting as absent. A tracker that is still home does.
+    """
     if not trackers:
         return None
     left: list[datetime] = []
     for entity_id in trackers:
         state = hass.states.get(entity_id)
-        if state is None or state.state != STATE_NOT_HOME:
+        if state is None or state.state in _ABSENT_SKIP:
+            continue
+        if state.state != STATE_NOT_HOME:
             return None
         left.append(state.last_changed)
+    if not left:
+        return None
     return max(left)
 
 
